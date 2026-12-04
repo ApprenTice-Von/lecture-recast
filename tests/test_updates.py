@@ -60,7 +60,6 @@ class UpdateTests(unittest.TestCase):
                      "https://jyywiki.cn/image.png": b"image v1"}
             first = self.run_check(pages, root)
             self.assertEqual(first["articles"][0]["status"], "new")
-            self.assertEqual(first["articles"][0]["processing"], "pending_agent")
             self.assertEqual(list(root.iterdir()), [])
             self.save_source(pages, root, "文章")
             work = root / "work/lect01"
@@ -72,7 +71,6 @@ class UpdateTests(unittest.TestCase):
             pages[url] = '<nav>站点变化</nav>' + pages[url]
             second = self.run_check(pages, root)["articles"][0]
             self.assertEqual(second["status"], "unchanged")
-            self.assertEqual(second["processing"], "none")
             pages["https://jyywiki.cn/image.png"] = b"image v2"
             changed = self.run_check(pages, root)["articles"][0]
             self.assertEqual(changed["status"], "updated")
@@ -103,22 +101,6 @@ class UpdateTests(unittest.TestCase):
             self.assertIn("待 Agent 处理 1 篇", output.getvalue())
             self.assertIn(COURSE_URL + "lect1.md", output.getvalue())
             self.assertEqual(list(root.iterdir()), [])
-
-    def test_legacy_pending_and_report_are_preserved(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            pages = {COURSE_URL: page('<a href="lect1.md">一</a>'),
-                     COURSE_URL + "lect1.md": page('<p>原文</p>')}
-            self.save_source(pages, root)
-            (root / "work/lect01/update_pending.json").write_text('{"reasons":["旧待办"]}', encoding="utf-8")
-            (root / "work/update-report.json").write_text('{"checked_at":"旧报告"}', encoding="utf-8")
-            before = self.snapshot(root)
-            for _ in range(2):
-                report = self.run_check(pages, root)
-                self.assertTrue(report["check_only"])
-                self.assertEqual(report["articles"][0]["status"], "unchanged")
-                self.assertEqual(report["articles"][0]["processing"], "pending_agent")
-                self.assertEqual(self.snapshot(root), before)
 
     def test_custom_import_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -28,7 +28,7 @@ def safe_name(value):
 def reading_minutes(text):
     # Chinese characters plus Latin words, at 400 units per minute.
     count = len(re.findall(r"[\u3400-\u9fff]|[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*", text))
-    return max(1, math.ceil(count / 400)), count
+    return max(1, math.ceil(count / 400))
 
 
 def markdown_destination(path):
@@ -60,13 +60,27 @@ def article_body(html):
     return body
 
 
-def course_title(html, article_url):
+def discover_articles(html):
+    """Read published lecture links from the course catalogue."""
+    articles = {}
+    course_host = urlsplit(COURSE_URL).netloc
     for link in article_body(html).find_all("a", href=True):
-        if urljoin(COURSE_URL, link["href"]) == article_url:
-            title = link.get_text(strip=True)
-            if title:
-                return title
-    raise ValueError(f"课程目录中未找到讲义标题：{article_url}")
+        url = urljoin(COURSE_URL, link["href"])
+        parts = urlsplit(url)
+        match = re.fullmatch(r"/GSE/2026/lect([1-9][0-9]*)\.md", parts.path)
+        if parts.netloc != course_host or not match or parts.query or parts.fragment:
+            continue
+        lecture = int(match[1])
+        title = link.get_text(strip=True)
+        if not title:
+            raise ValueError(f"第 {lecture} 讲的目录标题为空")
+        entry = {"lecture": lecture, "title": title, "url": url}
+        if lecture in articles and articles[lecture] != entry:
+            raise ValueError(f"目录中第 {lecture} 讲有冲突的链接或标题")
+        articles[lecture] = entry
+    if not articles:
+        raise ValueError("课程目录中没有讲义链接，请检查页面结构")
+    return [articles[key] for key in sorted(articles)]
 
 
 def protect_math(body):
@@ -111,11 +125,7 @@ def protect_math(body):
     return replacements
 
 
-def convert_article(html, url, article_name, download_image):
-    body = article_body(html)
-    title = body.h1.get_text(strip=True)
-    stats = {tag: len(body.find_all(tag)) for tag in ("h1", "h2", "p", "pre", "img", "table")}
-    plain_text = body.get_text(" ", strip=True)
+def convert_article(body, url, article_name, download_image):
     formulas = protect_math(body)
     images = []
     downloaded = {}
@@ -138,15 +148,14 @@ def convert_article(html, url, article_name, download_image):
         if not link["href"].startswith("#"):
             link["href"] = urljoin(url, link["href"])
     result = LectureConverter(heading_style="ATX", bullets="-", wrap=False,
-                              keep_inline_images_in=["a", "p", "td", "th"]).convert(str(body))
+                              keep_inline_images_in=["a", "p", "td", "th"]).convert_soup(body)
     for token, formula in formulas.items():
         result = result.replace(token, formula)
-    return result.strip() + "\n", title, plain_text, images, stats
+    return result.strip() + "\n", images
 
 
-def prepare_article(client, raw, url, lecture, title, title_url, work, root=ROOT):
-    """Convert and download everything before touching existing article files."""
-    name = safe_name(title)
+def download_article(client, body, url, name):
+    """Convert the parsed body and collect image bytes in memory."""
     downloads = {}
 
     def download(image_url, filename):
@@ -154,9 +163,19 @@ def prepare_article(client, raw, url, lecture, title, title_url, work, root=ROOT
         response.raise_for_status()
         downloads[f"Assets/{name}/{filename}"] = response.content
 
-    markdown, source_title, text, images, stats = convert_article(
-        raw.decode("utf-8-sig"), url, name, download)
-    minutes, units = reading_minutes(text)
+    markdown, images = convert_article(body, url, name, download)
+    return markdown, images, downloads
+
+
+def prepare_article(client, raw, url, lecture, title, title_url, work, root=ROOT):
+    """Prepare the converted article and its publishing metadata."""
+    body = article_body(raw.decode("utf-8-sig"))
+    source_title = body.h1.get_text(strip=True)
+    if title is None:
+        title = source_title
+    name = safe_name(title)
+    text = body.get_text(" ", strip=True)
+    markdown, images, downloads = download_article(client, body, url, name)
     metadata = {
         "title": title, "source_title": source_title, "title_url": title_url,
         "url": url, "author": "蒋炎岩（Yanyan Jiang）",
@@ -164,10 +183,10 @@ def prepare_article(client, raw, url, lecture, title, title_url, work, root=ROOT
         "article_name": name, "lecture": lecture,
         "source_file": (work / "source.md").relative_to(root).as_posix(),
         "publish_file": f"articles/{name}.md", "assets_dir": f"Assets/{name}",
-        "reading_minutes": minutes, "reading_units": units,
+        "reading_minutes": reading_minutes(text),
         "reading_method": "中文逐字及英文单词计数，按每分钟 400 单位估算，不含 Agent 导读",
         "fetched_at": datetime.now(timezone.utc).isoformat(),
-        "images": images, "body_counts": stats,
+        "images": images,
     }
     return raw, markdown, metadata, downloads
 
@@ -188,15 +207,23 @@ def save_article(prepared, work, root=ROOT):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lecture", type=int, default=5)
-    parser.add_argument("--url", help="默认使用 GSE/2026/lect<讲次>.md")
+    parser.add_argument("--url", help="直接抓取指定页面；默认从课程目录查找讲次")
     parser.add_argument("--html", type=Path, help="从本地原始 HTML 重新转换（图片仍按需联网）")
     args = parser.parse_args()
     if args.lecture < 1:
         parser.error("lecture 必须是正整数")
-    url = args.url or f"https://jyywiki.cn/GSE/2026/lect{args.lecture}.md"
     work = ROOT / "work" / f"lect{args.lecture:02}"
     with httpx.Client(follow_redirects=True, timeout=40,
                       headers={"User-Agent": "lecture-recast/0.1 (personal article preparation)"}) as client:
+        url, title, title_url = args.url, None, COURSE_URL
+        if not url:
+            response = client.get(COURSE_URL)
+            response.raise_for_status()
+            entry = next((item for item in discover_articles(response.text)
+                          if item["lecture"] == args.lecture), None)
+            if entry is None:
+                raise ValueError(f"课程目录中未找到第 {args.lecture} 讲")
+            url, title = entry["url"], entry["title"]
         if args.html:
             raw = args.html.read_bytes()
         else:
@@ -204,19 +231,12 @@ def main():
             response.raise_for_status()
             raw = response.content
             url = str(response.url)
-        html = raw.decode("utf-8-sig")
-        source_title = article_body(html).h1.get_text(strip=True)
-        title_url = url
-        title = source_title
-        if not args.url:
-            response = client.get(COURSE_URL)
-            response.raise_for_status()
-            title = course_title(response.text, url)
-            title_url = COURSE_URL
-        prepared = prepare_article(client, raw, url, args.lecture, title, title_url, work)
-    save_article(prepared, work)
+        if args.url:
+            title_url = url
+        prepared = prepare_article(client, raw, url, args.lecture, title, title_url, work, ROOT)
+    save_article(prepared, work, ROOT)
     metadata = prepared[2]
-    print(f"已转换第 {args.lecture} 讲：{title}；约 {metadata['reading_minutes']} 分钟；{len(metadata['images'])} 张原文图片")
+    print(f"已转换第 {args.lecture} 讲：{metadata['title']}；约 {metadata['reading_minutes']} 分钟；{len(metadata['images'])} 张原文图片")
 
 
 if __name__ == "__main__":

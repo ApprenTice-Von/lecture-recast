@@ -3,32 +3,32 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fetch_article import convert_article, course_title, reading_minutes, markdown_destination
+from fetch_article import article_body, convert_article, discover_articles, reading_minutes, markdown_destination
 
 
 class ConversionTests(unittest.TestCase):
-    def test_course_title_preserves_part_number_and_source_heading(self):
+    def test_discover_articles_preserves_part_number_and_source_heading(self):
         url = "https://jyywiki.cn/GSE/2026/lect3.md"
         for href in ("lect3.md", "/GSE/2026/lect3.md", url):
             with self.subTest(href=href):
-                title = course_title('<nav><a href="lect3.md">导航文字</a></nav>'
-                                     '<div class="wiki"><h1>课程</h1>'
-                                     f'<a href="{href}">版本管理 (1)</a></div>', url)
-                self.assertEqual(title, "版本管理 (1)")
-                markdown, source_title, *_ = convert_article(
-                    '<div class="wiki"><h1>版本管理</h1><p>正文</p></div>',
-                    url, title, lambda *args: None)
-                self.assertEqual(source_title, "版本管理")
+                entries = discover_articles('<nav><a href="lect3.md">导航文字</a></nav>'
+                                            '<div class="wiki"><h1>课程</h1>'
+                                            f'<a href="{href}">版本管理 (1)</a></div>')
+                self.assertEqual(entries, [{"lecture": 3, "title": "版本管理 (1)", "url": url}])
+                body = article_body('<div class="wiki"><h1>版本管理</h1><p>正文</p></div>')
+                self.assertEqual(body.h1.get_text(strip=True), "版本管理")
+                markdown, _ = convert_article(body, url, entries[0]["title"], lambda *args: None)
                 self.assertTrue(markdown.startswith("# 版本管理\n"))
 
-    def test_missing_course_title_is_reported(self):
+    def test_missing_or_conflicting_catalogue_entries_are_reported(self):
         with self.assertRaisesRegex(ValueError, "课程目录"):
-            course_title('<div class="wiki"><h1>课程</h1></div>',
-                         'https://jyywiki.cn/GSE/2026/lect3.md')
+            discover_articles('<div class="wiki"><h1>课程</h1></div>')
+        with self.assertRaisesRegex(ValueError, "冲突"):
+            discover_articles('<div class="wiki"><h1>课程</h1><a href="lect3.md">标题一</a><a href="lect3.md">标题二</a></div>')
 
     def convert(self, fragment, download=lambda url, name: None):
-        return convert_article(f'<nav>不要抓取导航</nav><div class="wiki"><h1>测试文章</h1>{fragment}</div>',
-                               "https://jyywiki.cn/GSE/2026/lect5.md", "测试文章", download)
+        body = article_body(f'<nav>不要抓取导航</nav><div class="wiki"><h1>测试文章</h1>{fragment}</div>')
+        return convert_article(body, "https://jyywiki.cn/GSE/2026/lect5.md", "测试文章", download)
 
     def test_structure_code_links_and_table(self):
         md, *_ = self.convert('<h2>小节</h2><p>原文<strong>强调</strong>和<a href="../">来源</a>。</p>'
@@ -44,9 +44,9 @@ class ConversionTests(unittest.TestCase):
 
     def test_images_are_shared_local_paths_with_unique_filenames(self):
         downloaded = []
-        md, _, _, images, _ = self.convert('<p><img src="/a/图.png?v=1" alt="图示">'
-                                            '<img src="/a/图.png?v=1"><img src="/b/图.png?v=2"></p>',
-                                            lambda url, name: downloaded.append((url, name)))
+        md, images = self.convert('<p><img src="/a/图.png?v=1" alt="图示">'
+                                  '<img src="/a/图.png?v=1"><img src="/b/图.png?v=2"></p>',
+                                  lambda url, name: downloaded.append((url, name)))
         self.assertEqual(len(downloaded), 2)
         self.assertEqual(len(images), 2)
         self.assertNotEqual(downloaded[0][1], downloaded[1][1])
@@ -76,11 +76,12 @@ class ConversionTests(unittest.TestCase):
 
     def test_unrecognized_body_fails_instead_of_converting_navigation(self):
         with self.assertRaisesRegex(ValueError, '正文'):
-            convert_article('<h1>错误页面</h1>', 'https://example.com/', '测试', lambda *args: None)
+            article_body('<h1>错误页面</h1>')
 
     def test_reading_time_is_at_least_one_and_counts_mixed_language(self):
-        self.assertEqual(reading_minutes(''), (1, 0))
-        self.assertEqual(reading_minutes('中文 hello world'), (1, 4))
+        self.assertEqual(reading_minutes(''), 1)
+        self.assertEqual(reading_minutes('中文 hello world'), 1)
+        self.assertEqual(reading_minutes('字' * 401), 2)
 
     def test_destination_with_spaces_or_parentheses_remains_valid_markdown(self):
         self.assertEqual(markdown_destination('../Assets/版本管理 (1)/cover.png'),

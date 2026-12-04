@@ -8,7 +8,6 @@
 - `work/lect05/source.md`：转换后的完整正文，图片路径按最终发布目录计算。
 - `work/lect05/metadata.json`：抓取与发布元数据。
 - `work/lect05/analysis.json`：Agent 阅读 source.md 后手工提炼的内容，也是导读和封面的共同数据源。
-- `work/lect05/update_pending.json`：旧版检查脚本留下的待办；现在仅提示已有标记，由 Agent 完成核对后删除，不再自动创建或更新。
 - `scripts/`：抓取、发布组装、封面渲染脚本。
 - `templates/`：封面 HTML/CSS。
 - `templates/assets/`：模板共用素材，包含 `decoration.png`。
@@ -41,7 +40,7 @@ UTF-8 JSON；左侧信息共用，右侧支持纵向索引、网格矩阵和分�
 
 ### 右侧布局
 
-在 JSON 中设置 `layout`，不指定时默认 `index`。`--layout` 可以覆盖选择，但数据必须满足所选结构；不自动将同一组章节改排成不同形状。每篇仅维护其采用的布局数据。
+在 JSON 中设置 `layout`，不指定时默认 `index`。数据必须满足所选结构；不自动将同一组章节改排成不同形状。每篇仅维护其采用的布局数据。
 
 | layout | 表达关系 | 右侧数据 | 样例 |
 | --- | --- | --- | --- |

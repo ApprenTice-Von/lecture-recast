@@ -47,7 +47,7 @@ uv run playwright install chromium
 
    封面为 1600×1200，三种布局共用左侧、配色和字体层级。纵向索引（`index`）用编号引导阅读；对照矩阵（`matrix`）用明确的行列维度比较对象；分组结构（`grouped`）用分类与子项表达归属。矩阵和分组不使用右侧编号或连接线。复用 `templates/assets/decoration.png`，不调用图像生成。文字溢出时报错，需调整文案再渲染。
 
-   在 analysis.json 中设置 `layout` 并填写对应数据，格式见 [布局约定](<CONTRACT.md#右侧布局>)。也可用 `--layout` 覆盖选择，但必须提供所选布局的数据，不会自动把章节大纲转换为对照表或分组。现有样图使用不同文章：
+   在 analysis.json 中设置 `layout` 并填写对应数据，格式见 [布局约定](<CONTRACT.md#右侧布局>)，不会自动把章节大纲转换为对照表或分组。现有样图使用不同文章：
 
    ```powershell
    uv run scripts/render_cover.py --analysis work/lect07/analysis.json --output "Assets/需求和架构 (2)/cover.png" --html work/lect07/cover.html

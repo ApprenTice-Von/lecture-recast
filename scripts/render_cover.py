@@ -25,11 +25,11 @@ ICONS = {
 }
 
 
-def validate_analysis(data: object, layout: str | None = None) -> dict:
+def validate_analysis(data: object) -> dict:
     """Reject incomplete outlines before they produce plausible blank covers."""
     if not isinstance(data, dict):
         raise ValueError("analysis.json 必须是对象")
-    layout = layout or data.get("layout", "index")
+    layout = data.get("layout", "index")
     if layout not in LAYOUTS:
         raise ValueError("layout 必须是 index、matrix 或 grouped")
 
@@ -88,7 +88,7 @@ def validate_analysis(data: object, layout: str | None = None) -> dict:
         objects(groups, "groups", 2, 4)
         for i, group in enumerate(groups):
             objects(group.get("items"), f"groups[{i}].items", 2, 4)
-    return data
+    return {**data, "layout": layout}
 
 
 def asset_url(path: Path, base_dir: Path) -> str:
@@ -98,8 +98,8 @@ def asset_url(path: Path, base_dir: Path) -> str:
         return path.as_uri()
 
 
-def build_html(data: dict, layout: str | None = None, *, base_dir: Path | None = None) -> str:
-    layout = layout or data.get("layout", "index")
+def build_html(data: dict, *, base_dir: Path | None = None) -> str:
+    layout = data["layout"]
     base_dir = (base_dir or ROOT / "templates").resolve()
     escape = html.escape
     template = (ROOT / "templates" / "cover.html").read_text(encoding="utf-8")
@@ -192,12 +192,11 @@ CHECK_OVERFLOW = """() => {
       errors.push(`文字超出容器 ${label}`);
     if (r.left < box.left - 1 || r.top < box.top - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1)
       errors.push(`超出画布 ${label}`);
-    let boundary = el.parentElement.closest('[data-boundary]');
-    while (boundary) {
+    const boundary = el.parentElement.closest('[data-boundary]');
+    if (boundary) {
       const s = boundary.getBoundingClientRect();
       if (r.bottom > s.bottom + 1 || r.right > s.right + 1 || r.left < s.left - 1 || r.top < s.top - 1)
-        errors.push(`超出信息区域 ${label}`);
-      boundary = boundary.parentElement.closest('[data-boundary]');
+        errors.push(`超出信息区域 ${boundary.id || boundary.className || boundary.tagName}：${label}`);
     }
   }
   const intro = document.querySelector('.intro-copy').getBoundingClientRect();
@@ -207,12 +206,11 @@ CHECK_OVERFLOW = """() => {
 }"""
 
 
-def render(analysis: Path, output: Path, preview: Path | None = None, layout: str | None = None) -> None:
-    data = validate_analysis(json.loads(analysis.read_text(encoding="utf-8-sig")), layout)
-    layout = layout or data.get("layout", "index")
+def render(analysis: Path, output: Path, preview: Path | None = None) -> None:
+    data = validate_analysis(json.loads(analysis.read_text(encoding="utf-8-sig")))
     with tempfile.TemporaryDirectory(prefix="lecture-cover-") as folder, sync_playwright() as playwright:
         document = Path(folder) / "cover.html"
-        document.write_text(build_html(data, layout, base_dir=document.parent), encoding="utf-8")
+        document.write_text(build_html(data, base_dir=document.parent), encoding="utf-8")
         browser = playwright.chromium.launch()
         try:
             page = browser.new_page(viewport={"width": 1600, "height": 1200}, device_scale_factor=1)
@@ -232,7 +230,7 @@ def render(analysis: Path, output: Path, preview: Path | None = None, layout: st
             browser.close()
     if preview:
         preview.parent.mkdir(parents=True, exist_ok=True)
-        preview.write_text(build_html(data, layout, base_dir=preview.resolve().parent), encoding="utf-8")
+        preview.write_text(build_html(data, base_dir=preview.resolve().parent), encoding="utf-8")
 
 
 def main() -> None:
@@ -240,10 +238,9 @@ def main() -> None:
     parser.add_argument("--analysis", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--html", type=Path, help="可选：保存通过本地路径引用装饰图和字体的 HTML 预览")
-    parser.add_argument("--layout", choices=LAYOUTS, help="右侧布局；覆盖 analysis.json 的 layout，默认 index")
     args = parser.parse_args()
     try:
-        render(args.analysis, args.output, args.html, args.layout)
+        render(args.analysis, args.output, args.html)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(f"封面已生成：{args.output} (1600×1200)")

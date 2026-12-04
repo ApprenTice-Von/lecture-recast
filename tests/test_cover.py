@@ -8,8 +8,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
-from scripts.render_cover import ROOT, build_html, render, validate_analysis
+from scripts.render_cover import CHECK_OVERFLOW, ROOT, build_html, render, validate_analysis
 
 
 OUTLINE = {
@@ -28,14 +29,18 @@ OUTLINE = {
 
 
 class CoverTests(unittest.TestCase):
-    def test_preview_loads_relative_assets_offline(self):
+    def test_preview_loads_relative_assets_offline_and_exports_1600x1200_png(self):
         with tempfile.TemporaryDirectory(prefix="cover preview ", dir=ROOT) as folder:
             folder = Path(folder)
             data = self.sample("grouped")
             source = folder / "analysis.json"
             source.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            output = folder / "cover.png"
             preview = folder / "预览 #1" / "cover.html"
-            render(source, folder / "cover.png", preview)
+            render(source, output, preview)
+            png = output.read_bytes()
+            self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual(struct.unpack(">II", png[16:24]), (1600, 1200))
             document = preview.read_text(encoding="utf-8")
             self.assertNotIn("data:", document)
             self.assertNotIn("file:", document)
@@ -81,23 +86,61 @@ class CoverTests(unittest.TestCase):
                     render(source, output)
             self.assertFalse(output.exists())
 
-    def test_render_supported_section_counts(self):
-        with tempfile.TemporaryDirectory() as folder:
+    def test_supported_layouts_fit_without_overflow_and_preserve_structure(self):
+        cases = []
+        for count in (4, 7):
+            data = copy.deepcopy(OUTLINE)
+            data["sections"] = [
+                {"title": "需求、规约与契约", "summary": "明确双方的责任，用可以检查的承诺连接意图与实现。", "points": ["前置与后置条件", "约束与检查"]}
+                for _ in range(count)
+            ]
+            cases.append((f"index-{count}", data))
+        for layout, count, dimensions, items in (("matrix", 3, 3, 2), ("matrix", 6, 4, 2), ("grouped", 2, 3, 2), ("grouped", 4, 3, 4)):
+            cases.append((f"{layout}-{count}", self.sample(layout, count, dimensions, items)))
+
+        with tempfile.TemporaryDirectory() as folder, sync_playwright() as playwright:
             folder = Path(folder)
-            for count in (4, 7):
-                with self.subTest(sections=count):
-                    data = copy.deepcopy(OUTLINE)
-                    data["sections"] = [
-                        {"title": "需求、规约与契约", "summary": "明确双方的责任，用可以检查的承诺连接意图与实现。", "points": ["前置与后置条件", "约束与检查"]}
-                        for _ in range(count)
-                    ]
-                    source = folder / "analysis.json"
-                    source.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                    output = folder / f"cover-{count}.png"
-                    render(source, output)
-                    png = output.read_bytes()
-                    self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")
-                    self.assertEqual(struct.unpack(">II", png[16:24]), (1600, 1200))
+            browser = playwright.chromium.launch()
+            try:
+                page = browser.new_page(viewport={"width": 1600, "height": 1200}, device_scale_factor=1)
+                for name, raw in cases:
+                    with self.subTest(case=name):
+                        validated = validate_analysis(raw)
+                        document = build_html(validated, base_dir=folder)
+                        html_path = folder / f"{name}.html"
+                        html_path.write_text(document, encoding="utf-8")
+                        page.goto(html_path.as_uri(), wait_until="load")
+                        page.evaluate("document.fonts.ready")
+                        self.assertEqual(page.evaluate(CHECK_OVERFLOW), [])
+
+                        soup = BeautifulSoup(document, "html.parser")
+                        layout = validated["layout"]
+                        if layout == "index":
+                            self.assertEqual(len(soup.select(".number")), len(validated["sections"]))
+                        else:
+                            self.assertEqual(soup.select(".number"), [])
+                        if layout == "matrix":
+                            headers = [el.get_text(strip=True) for el in soup.select('[role="columnheader"]')]
+                            self.assertEqual(headers, validated["matrix"]["columns"])
+                            rows = soup.select(".comparison-row")
+                            self.assertEqual(len(rows), len(validated["matrix"]["rows"]))
+                            for row_el, row in zip(rows, validated["matrix"]["rows"]):
+                                self.assertIn(row["title"], row_el.select_one('[role="rowheader"]').get_text(" ", strip=True))
+                                cells = [el.get_text(strip=True) for el in row_el.select('[role="cell"]')]
+                                self.assertEqual(cells, row["cells"])
+                        elif layout == "grouped":
+                            groups = soup.select(".cluster")
+                            self.assertEqual(len(groups), len(validated["groups"]))
+                            for group_el, group in zip(groups, validated["groups"]):
+                                self.assertIn(group["title"], group_el.select_one(".cluster-heading").get_text(" ", strip=True))
+                                items_el = group_el.select(".cluster-item")
+                                self.assertEqual(len(items_el), len(group["items"]))
+                                for item_el, item in zip(items_el, group["items"]):
+                                    item_text = item_el.get_text(" ", strip=True)
+                                    self.assertIn(item["title"], item_text)
+                                    self.assertIn(item["summary"], item_text)
+            finally:
+                browser.close()
 
     def test_overflow_is_rejected_before_export(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -136,33 +179,6 @@ class CoverTests(unittest.TestCase):
             ]
         return data
 
-    def test_new_layouts_render_without_sections_or_numbers(self):
-        with tempfile.TemporaryDirectory() as folder:
-            folder = Path(folder)
-            for layout, count, dimensions, items in (("matrix", 3, 3, 2), ("matrix", 6, 4, 2), ("grouped", 2, 3, 2), ("grouped", 4, 3, 4)):
-                with self.subTest(layout=layout, count=count):
-                    data = self.sample(layout, count, dimensions, items)
-                    source = folder / "analysis.json"
-                    source.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-                    output, preview = folder / "cover.png", folder / "cover.html"
-                    render(source, output, preview)
-                    self.assertEqual(struct.unpack(">II", output.read_bytes()[16:24]), (1600, 1200))
-                    document = preview.read_text(encoding="utf-8")
-                    self.assertNotIn('class="number"', document)
-                    if layout == "matrix":
-                        for column in data["matrix"]["columns"]:
-                            self.assertIn(column, document)
-                        for row in data["matrix"]["rows"]:
-                            self.assertEqual(document.count(row["title"] + "</h3>"), 1)
-                            for cell in row["cells"]:
-                                self.assertEqual(document.count(cell), 1)
-                    else:
-                        for group in data["groups"]:
-                            self.assertEqual(document.count(group["title"] + "</h3>"), 1)
-                            for item in group["items"]:
-                                self.assertEqual(document.count(item["title"] + "</h4>"), 1)
-                                self.assertEqual(document.count(item["summary"]), 1)
-
     def test_matrix_requires_consistent_named_dimensions(self):
         for cells in (["少一个维度"], ["说明", ""], ["说明", 1]):
             with self.subTest(cells=cells):
@@ -186,16 +202,16 @@ class CoverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "summary"):
             validate_analysis(data)
 
-    def test_layout_override_requires_matching_data(self):
+    def test_layout_validation_uses_analysis_json_as_single_source(self):
         data = self.sample("matrix")
         data["layout"] = "index"
-        validate_analysis(data, "matrix")
         with self.assertRaisesRegex(ValueError, "sections"):
             validate_analysis(data)
+        data["layout"] = "unknown"
         with self.assertRaisesRegex(ValueError, "layout"):
-            validate_analysis(data, "unknown")
-        document = build_html(data, "matrix")
-        self.assertIn('data-layout="matrix"', document)
+            validate_analysis(data)
+        valid = validate_analysis(self.sample("matrix"))
+        self.assertIn('data-layout="matrix"', build_html(valid))
 
     def test_new_layouts_reject_overflow_in_right_region(self):
         with tempfile.TemporaryDirectory() as folder:
