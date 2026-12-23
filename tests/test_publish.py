@@ -75,6 +75,7 @@ class PublishTests(unittest.TestCase):
             self.assertIn("[生成式软件工程（2026）Lab1](<https://example.com/lab1.md>)", output)
             self.assertNotIn("阅读导航", output)
             self.assertNotIn("cover.png", output)
+            self.assertNotIn("预计阅读原文约", output)
             self.assertTrue(output.endswith(source))
 
 

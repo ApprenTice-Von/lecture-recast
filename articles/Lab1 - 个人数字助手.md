@@ -4,8 +4,6 @@
 > 原站标注 [CC BY-NC 4.0](<https://creativecommons.org/licenses/by-nc/4.0/>) 授权。本文为非商业转载整理，仅做格式转换，正文未作改写。
 > 处理工具和处理后的文字原稿已开源至 [lecture-recast](<https://github.com/Apprentice-Geo/lecture-recast>)。
 
-预计阅读原文约 **3 分钟**（中文逐字及英文单词计数，按每分钟 400 单位估算）。
-
 ---
 
 原文如下：
