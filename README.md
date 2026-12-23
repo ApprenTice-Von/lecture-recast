@@ -25,6 +25,7 @@ uv run playwright install chromium
 
    ```powershell
    uv run scripts/fetch_article.py --lecture 5
+   uv run scripts/fetch_article.py --lab 1
    ```
 
    生成 `work/lect05/source.html`、`source.md`、`metadata.json`，下载正文图片到 `Assets/<文章名称>/`。页面虽然以 `.md` 结尾，但返回 HTML；只转换 `.wiki` 正文，不纳入导航和站点页脚。下载失败直接报错，不静默丢图。
@@ -104,6 +105,15 @@ uv run scripts/check_updates.py
 | 16 | [软件工程的未来](<articles/软件工程的未来.md>) | [PNG](<Assets/软件工程的未来/cover.png>) | 索引：规格与验收、使用反馈、系统演化与科研 |
 | 17 | [人因软件工程](<articles/人因软件工程.md>) | [PNG](<Assets/人因软件工程/cover.png>) | 索引：立场与分配、组织与治理、签字免责与独立验收 |
 | 18 | [课程总结](<articles/课程总结.md>) | [PNG](<Assets/课程总结/cover.png>) | 索引：品味与特征测试、实验条件、按需生成与未来 |
+
+实验文档（仅正文整理与格式校对，不生成封面与导读）：
+
+| 实验 | 整理后的文档 |
+| --- | --- |
+| Lab1 | [Lab1 - 个人数字助手](<articles/Lab1 - 个人数字助手.md>) |
+| Lab2 | [Lab2 - Deeper Research](<articles/Lab2 - Deeper Research.md>) |
+| Lab3 | [Lab3 - 蒸馏你自己](<articles/Lab3 - 蒸馏你自己.md>) |
+| Lab4 | [Lab4 - 递归自改进](<articles/Lab4 - 递归自改进.md>) |
 
 封面均为 1600×1200，并经过溢出检查和逐张视觉核对。文章保留作者署名、来源与 CC BY-NC 4.0 授权；导读与正文分开。
 

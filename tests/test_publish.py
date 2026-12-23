@@ -53,6 +53,30 @@ class PublishTests(unittest.TestCase):
                 self.assertTrue(output.startswith(f'# {analysis["title"]}\n'))
                 self.assertIn(f"\n1. {navigation}\n", output)
 
+    def test_lab_publish_skips_cover_and_guide(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            work = root / "work"
+            work.mkdir()
+            source = "# 实验 (1)：示例\n\n> 🗒️**实验要求**\n>\n> 内容。\n"
+            (work / "source.md").write_text(source, encoding="utf-8")
+            metadata = {
+                "kind": "lab", "lab": 1, "title": "Lab1 - 示例",
+                "source_file": "work/source.md", "publish_file": "articles/Lab1 - 示例.md",
+                "assets_dir": "Assets/Lab1 - 示例", "author": "示例作者",
+                "url": "https://example.com/lab1.md",
+                "license": {"name": "CC BY-NC 4.0", "url": "https://example.com/license"},
+                "reading_minutes": 3, "reading_method": "测试估算",
+            }
+            (work / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8")
+            with patch.object(build_publish, "ROOT", root):
+                output = build_publish.build_publish(work).read_text(encoding="utf-8")
+            self.assertTrue(output.startswith("# Lab1 - 示例\n"))
+            self.assertIn("[生成式软件工程（2026）Lab1](<https://example.com/lab1.md>)", output)
+            self.assertNotIn("阅读导航", output)
+            self.assertNotIn("cover.png", output)
+            self.assertTrue(output.endswith(source))
+
 
 if __name__ == "__main__":
     unittest.main()

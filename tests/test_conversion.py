@@ -1,9 +1,13 @@
+import io
 import sys
 import unittest
 from pathlib import Path
 
+import httpx
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fetch_article import article_body, convert_article, discover_articles, reading_minutes, markdown_destination
+from fetch_article import article_body, convert_article, discover_articles, discover_labs, download_article, reading_minutes, markdown_destination
 
 
 class ConversionTests(unittest.TestCase):
@@ -92,6 +96,29 @@ class ConversionTests(unittest.TestCase):
             raise OSError('下载失败')
         with self.assertRaisesRegex(OSError, '下载失败'):
             self.convert('<img src="/a.png">', fail)
+
+    def test_discover_labs_normalizes_colon_and_box_becomes_blockquote(self):
+        entries = discover_labs('<div class="wiki"><h1>课程</h1>'
+                                '<a href="lect1.md">讲义</a>'
+                                '<a href="lab1.md">Lab1: 个人数字助手</a></div>')
+        self.assertEqual(entries, [{"lab": 1, "title": "Lab1 - 个人数字助手", "url": "https://jyywiki.cn/GSE/2026/lab1.md"}])
+        md, *_ = self.convert('<div class="box blue-box"><div><span>🗒️</span><span><b>实验要求：标题</b></span>'
+                              '<div><p>第一段说明。</p></div></div></div>')
+        self.assertIn('> 🗒️**实验要求：标题**\n>\n> 第一段说明。', md)
+
+    def test_webp_image_is_converted_to_png(self):
+        buf = io.BytesIO()
+        Image.new("RGB", (2, 2), (10, 20, 30)).save(buf, format="WEBP")
+        webp_bytes = buf.getvalue()
+        transport = httpx.MockTransport(lambda req: httpx.Response(200, content=webp_bytes, headers={"content-type": "image/webp"}))
+        body = article_body('<div class="wiki"><h1>测试</h1><p><img src="demo.webp" alt="图"></p></div>')
+        with httpx.Client(transport=transport) as client:
+            md, images, downloads = download_article(client, body, "https://jyywiki.cn/GSE/2026/lab1.md", "测试")
+        self.assertEqual(len(images), 1)
+        self.assertTrue(images[0]["file"].endswith(".png"))
+        self.assertIn(".png)", md)
+        saved_bytes = next(iter(downloads.values()))
+        self.assertTrue(saved_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
 
 
 if __name__ == '__main__':
